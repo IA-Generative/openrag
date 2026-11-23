@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlparse
 
 from core.models.user import OIDCSession, PartitionRole, User, UserPartition
+from core.utils.consts import is_reserved_partition_name
 from core.utils.exceptions import AuthError, OpenRAGError
 from core.utils.logging import get_logger, mask_email
 from services.auth import (
@@ -374,6 +375,7 @@ class AuthService:
         this list, while editor/owner checks still fail on the ``viewer`` role.
         """
         memberships = await self._membership_repo.list_user_partitions(user_id)
+        # Reserved names are never memberships, nor public entries.
         result = [
             {
                 "partition": membership.partition,
@@ -381,10 +383,11 @@ class AuthService:
                 "created_at": membership.added_at.isoformat() if membership.added_at else None,
             }
             for membership in memberships
+            if not is_reserved_partition_name(membership.partition)
         ]
         member_of = {entry["partition"] for entry in result}
         for name in await self._membership_repo.list_public_partitions():
-            if name not in member_of:
+            if name not in member_of and not is_reserved_partition_name(name):
                 result.append(
                     {"partition": name, "role": PartitionRole.VIEWER.value, "created_at": None, "public": True}
                 )
