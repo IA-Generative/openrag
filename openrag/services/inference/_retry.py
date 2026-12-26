@@ -5,6 +5,7 @@ from email.utils import parsedate_to_datetime
 
 import httpx
 from core.utils.exceptions import OpenRAGError
+from core.utils.failure_kind import RETRYABLE_STATUS_CODES
 from core.utils.logging import get_logger
 from tenacity import (
     RetryCallState,
@@ -15,7 +16,8 @@ from tenacity import (
 
 logger = get_logger()
 
-_RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
+# One definition: the indexing callback calls the same statuses transient (#1536).
+_RETRYABLE_STATUS_CODES = RETRYABLE_STATUS_CODES
 _RATE_LIMITED = 429
 
 

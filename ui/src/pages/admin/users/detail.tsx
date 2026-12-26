@@ -16,7 +16,7 @@ import {
 } from "@/lib/api/users";
 import type { UserResponse } from "@/lib/api/users";
 import { getConfig } from "@/lib/api/system";
-import { listPartitions, type PartitionRole } from "@/lib/api/partitions";
+import { listPartitionsIncludingNonMember, type PartitionRole } from "@/lib/api/partitions";
 import { PageHeader } from "@/components/shared/page-header";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { QuotaUsageMeter } from "@/components/shared/quota-usage-meter";
@@ -50,6 +50,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatDate, copyToClipboard } from "@/lib/utils";
+import { DeleteUserAction } from "./delete-user-action";
 import { ApiError } from "@/lib/api/client";
 import { QueryErrorNotice } from "@/components/shared/query-error-notice";
 
@@ -115,6 +116,7 @@ function UserDetail() {
     onSuccess: () => {
       toast.success("User deleted");
       navigate("/users");
+      queryClient.removeQueries({ queryKey: ["user", id] });
     },
     onError: (e) => toast.error((e as Error).message),
   });
@@ -158,15 +160,11 @@ function UserDetail() {
                 <ArrowLeft className="mr-2 h-4 w-4" /> Back
               </Link>
             </Button>
-            <ConfirmDialog
-              title="Delete user?"
-              description={`Permanently delete "${title}"? This removes them from all partitions and invalidates their token.`}
-              onConfirm={() => deleteMut.mutate()}
-            >
+            <DeleteUserAction userId={user.id} label={title} onConfirm={() => deleteMut.mutate()}>
               <Button variant="destructive" disabled={user.id === 1}>
                 <Trash2 className="mr-2 h-4 w-4" /> Delete
               </Button>
-            </ConfirmDialog>
+            </DeleteUserAction>
           </div>
         }
       />
@@ -283,7 +281,11 @@ function PartitionsTab({ userId }: { userId: number }) {
   });
   const memberships = membershipsQuery.data?.memberships ?? [];
 
-  const partitionsQuery = useQuery({ queryKey: ["partitions"], queryFn: listPartitions });
+  // Only admins open this page, and they grant access to partitions they aren't in too.
+  const partitionsQuery = useQuery({
+    queryKey: ["partitions", "include-non-member"],
+    queryFn: listPartitionsIncludingNonMember,
+  });
   const assigned = new Set(memberships.map((m) => m.partition));
   const unavailable = new Set(membershipsQuery.data?.unavailablePartitions ?? []);
   const available = (partitionsQuery.data?.partitions ?? []).filter(
@@ -294,6 +296,10 @@ function PartitionsTab({ userId }: { userId: number }) {
     mutationFn: () => grantMembership(partition, userId, role),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["user-memberships", userId] });
+      queryClient.invalidateQueries({ queryKey: ["user", String(userId)] });
+      // The admin may have granted themselves access, which opens the partition to them.
+      queryClient.invalidateQueries({ queryKey: ["partitions"] });
+      queryClient.invalidateQueries({ queryKey: ["partition", partition] });
       toast.success(`Granted ${role} on ${partition}`);
       setDialogOpen(false);
       setPartition("");
@@ -306,6 +312,7 @@ function PartitionsTab({ userId }: { userId: number }) {
     mutationFn: (part: string) => revokeMembership(part, userId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["user-memberships", userId] });
+      queryClient.invalidateQueries({ queryKey: ["user", String(userId)] });
       toast.success("Access removed");
     },
     onError: (e) => toast.error((e as Error).message),
@@ -316,6 +323,7 @@ function PartitionsTab({ userId }: { userId: number }) {
       changeMembershipRole(part, userId, newRole),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["user-memberships", userId] });
+      queryClient.invalidateQueries({ queryKey: ["user", String(userId)] });
       toast.success("Role updated");
     },
     onError: (e) => toast.error((e as Error).message),

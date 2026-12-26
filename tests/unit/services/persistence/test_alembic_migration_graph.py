@@ -16,6 +16,6 @@ def test_alembic_revision_graph_has_one_head(monkeypatch) -> None:
 
     heads = ScriptDirectory.from_config(config).get_heads()
 
-    # Fork: c6bd76e44f0c merged the partition is_public branch (via d7e8f9a0b1c2)
-    # into upstream's 2.3.2 head; a7b8c9d0e1f3 merges that into 2.3.5's f3a4b5c6d7e8.
-    assert heads == ["a7b8c9d0e1f3"]
+    # Fork: a7b8c9d0e1f3 merged the partition is_public branch into 2.3.5's head;
+    # b8c9d0e1f2a4 merges that into 2.3.8's 335031c96fd2.
+    assert heads == ["b8c9d0e1f2a4"]

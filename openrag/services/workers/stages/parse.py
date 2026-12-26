@@ -6,6 +6,7 @@ from typing import Any
 
 from core.indexing.parsers.document_parser import DocumentParser
 from core.models.document import Document, ProcessedDocument
+from core.utils.exceptions import ParseTimeoutError
 from services.workers.stages._common import scrub_credentials
 
 
@@ -35,6 +36,8 @@ async def parse_stage(
         if failed_pages:
             pages = processed.parse_info.get("pages") or processed.page_count
             row.setdefault("degraded_stages", {})["parse"] = f"OCR lost {failed_pages}/{pages} pages"
+        if processed.degraded_stages:
+            row.setdefault("degraded_stages", {}).update(processed.degraded_stages)
         row["stage"] = "parsed"
         row.pop("error", None)
         return row
@@ -64,4 +67,4 @@ async def _parse_with_timeout(
         # The bare TimeoutError from our deadline has an empty str(); give the
         # failed-file report (row["error"]) a message that names the file and
         # the bound that was exceeded.
-        raise TimeoutError(f"parse timed out after {timeout:g}s for {document.filename!r}") from exc
+        raise ParseTimeoutError(f"parse timed out after {timeout:g}s for {document.filename!r}") from exc

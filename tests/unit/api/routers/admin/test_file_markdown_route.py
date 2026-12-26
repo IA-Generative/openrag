@@ -12,6 +12,7 @@ from core.utils.exceptions import NotFoundError
 from di.providers import get_partition_service
 from fastapi import FastAPI
 from services.orchestrators.partition_service import PartitionService
+from services.storage.fs_object_store import FsObjectStore
 
 MARKDOWN = "<!-- page 1 -->\n# Circulaire\n\nTexte reconnu.\n"
 
@@ -32,7 +33,8 @@ def _partition_service(data_dir, metadata: dict | None) -> PartitionService:
         vector_store=None,
         user_repo=None,
         collection="vdb_test",
-        config=SimpleNamespace(paths=SimpleNamespace(data_dir=data_dir), partitions={}),
+        config=SimpleNamespace(partitions={}),
+        upload_store=FsObjectStore(data_dir),
     )
 
 

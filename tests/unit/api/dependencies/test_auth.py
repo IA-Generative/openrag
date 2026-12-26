@@ -1,9 +1,7 @@
-from types import SimpleNamespace
-
 import pytest
 from api.dependencies.auth import (
-    check_user_file_quota,
     ensure_partition_role,
+    require_partition_member_manager,
     require_partitions_viewer,
     require_task_owner,
 )
@@ -24,32 +22,6 @@ class FakeAuthService:
         super_admin_mode: bool = False,
     ) -> bool:
         return True
-
-    @classmethod
-    def validate_file_quota(
-        cls,
-        user,
-        *,
-        pending_task_count: int,
-        default_quota: int,
-    ) -> None:
-        return None
-
-
-class EnforcingAuthService(FakeAuthService):
-    @classmethod
-    def validate_file_quota(
-        cls,
-        user,
-        *,
-        pending_task_count: int,
-        default_quota: int,
-    ) -> None:
-        quota = user.get("file_quota")
-        if quota is None:
-            quota = default_quota
-        if user.get("file_count", 0) + pending_task_count >= quota:
-            raise AuthError("File quota exceeded")
 
 
 class DenyingAuthService(FakeAuthService):
@@ -77,24 +49,14 @@ class FakePartitionService:
 
 
 class FakeJobService:
-    def __init__(self, *, details=None, pending_count=0) -> None:
+    def __init__(self, *, details=None) -> None:
         self.details = details
-        self.pending_count = pending_count
         self.detail_checks: list[str] = []
-        self.pending_checks: list[int | None] = []
 
     async def get_task_details(self, task_id: str, *, require_owner_identity: bool = False):
         self.detail_checks.append(task_id)
         self.require_owner_identity = require_owner_identity
         return self.details
-
-    async def get_user_pending_task_count(self, user_id: int | None) -> int:
-        self.pending_checks.append(user_id)
-        return self.pending_count
-
-
-def _config(default_file_quota: int):
-    return SimpleNamespace(rdb=SimpleNamespace(default_file_quota=default_file_quota))
 
 
 @pytest.mark.asyncio
@@ -247,62 +209,6 @@ async def test_require_task_owner_rejects_non_owner_non_admin():
             auth_service=AuthService,
         )
     assert exc.value.status_code == 403
-
-
-@pytest.mark.asyncio
-async def test_check_user_file_quota_reads_pending_count_through_job_service():
-    job_service = FakeJobService(pending_count=2)
-
-    user = await check_user_file_quota(
-        user={"id": 7, "file_count": 1, "file_quota": 5},
-        auth_service=FakeAuthService,
-        job_service=job_service,
-        config=_config(default_file_quota=10),
-    )
-
-    assert user["id"] == 7
-    assert job_service.pending_checks == [7]
-
-
-@pytest.mark.asyncio
-async def test_check_user_file_quota_skips_pending_count_when_default_is_unlimited():
-    """Skip queue I/O when the resolved quota is unlimited."""
-    job_service = FakeJobService(pending_count=2)
-
-    user = await check_user_file_quota(
-        user={"id": 7, "file_count": 1, "file_quota": None},
-        auth_service=FakeAuthService,
-        job_service=job_service,
-        config=_config(default_file_quota=-1),
-    )
-
-    assert user["id"] == 7
-    assert job_service.pending_checks == []
-
-
-@pytest.mark.asyncio
-async def test_check_user_file_quota_default_zero_enforces_zero():
-    allowed_job_service = FakeJobService(pending_count=0)
-    user = await check_user_file_quota(
-        user={"id": 7, "file_count": 0, "file_quota": 1},
-        auth_service=EnforcingAuthService,
-        job_service=allowed_job_service,
-        config=_config(default_file_quota=0),
-    )
-    assert user["id"] == 7
-    assert allowed_job_service.pending_checks == [7]
-
-    denied_job_service = FakeJobService(pending_count=0)
-    with pytest.raises(HTTPException) as exc:
-        await check_user_file_quota(
-            user={"id": 8, "file_count": 1, "file_quota": None},
-            auth_service=EnforcingAuthService,
-            job_service=denied_job_service,
-            config=_config(default_file_quota=0),
-        )
-    assert exc.value.status_code == 403
-    assert exc.value.detail == "File quota exceeded"
-    assert denied_job_service.pending_checks == [8]
 
 
 # ---------------------------------------------------------------------------
@@ -475,44 +381,6 @@ async def test_admin_bypasses_partition_check_when_super_admin_mode_on(monkeypat
     )
 
 
-# --- quota: the in-flight half (the #664 race) was unverified ---
-
-
-@pytest.mark.asyncio
-async def test_quota_denies_on_pending_tasks_alone():
-    """Pending tasks alone must be able to exhaust the quota.
-
-    Uses the real AuthService, not a fake: forcing `pending_task_count=0` in the
-    dependency previously failed no test, because every enforcing case already
-    passed pending_count=0. This is the in-flight half that #664 is about.
-    """
-    job_service = FakeJobService(pending_count=5)
-
-    with pytest.raises(HTTPException) as exc:
-        await check_user_file_quota(
-            user={"id": 7, "is_admin": False, "file_count": 0, "file_quota": 5},
-            auth_service=AuthService,
-            job_service=job_service,
-            config=_config(default_file_quota=10),
-        )
-
-    assert exc.value.status_code == 403
-    assert job_service.pending_checks == [7]
-
-
-@pytest.mark.asyncio
-async def test_quota_allows_when_indexed_plus_pending_is_under_limit():
-    job_service = FakeJobService(pending_count=1)
-
-    user = await check_user_file_quota(
-        user={"id": 7, "is_admin": False, "file_count": 1, "file_quota": 5},
-        auth_service=AuthService,
-        job_service=job_service,
-        config=_config(default_file_quota=10),
-    )
-    assert user["id"] == 7
-
-
 # A non-member's synthetic entry for a public partition, as
 # AuthService.list_user_partitions_for_request builds it.
 _PUBLIC_VIEWER_ENTRY = {"partition": "legal-public", "role": "viewer", "created_at": None, "public": True}
@@ -593,5 +461,106 @@ async def test_super_admin_cannot_change_a_reserved_partition(monkeypatch, parti
             required_role=role,
             auth_service=FakeAuthService,
             partition_service=FakePartitionService(existing={"all"}),
+        )
+    assert exc.value.status_code == 403
+
+
+# --- #287: an admin manages a partition's members without being one ---
+
+
+@pytest.mark.parametrize("super_admin_mode", [False, True])
+@pytest.mark.asyncio
+async def test_admin_manages_members_of_a_partition_they_are_not_in(monkeypatch, super_admin_mode):
+    monkeypatch.setattr("api.dependencies.auth.SUPER_ADMIN_MODE", super_admin_mode)
+    admin = {"id": 1, "is_admin": True}
+    assert (
+        await require_partition_member_manager(
+            partition="legal",
+            user=admin,
+            user_partitions=[],
+            auth_service=AuthService,
+            partition_service=FakePartitionService(existing={"legal"}),
+        )
+        is admin
+    )
+
+
+@pytest.mark.asyncio
+async def test_member_manager_404s_on_a_missing_partition_for_an_admin(monkeypatch):
+    monkeypatch.setattr("api.dependencies.auth.SUPER_ADMIN_MODE", False)
+    with pytest.raises(HTTPException) as exc:
+        await require_partition_member_manager(
+            partition="nowhere",
+            user={"id": 1, "is_admin": True},
+            user_partitions=[],
+            auth_service=AuthService,
+            partition_service=FakePartitionService(existing=set()),
+        )
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize("super_admin_mode", [False, True])
+@pytest.mark.asyncio
+async def test_member_manager_refuses_a_reserved_name_even_to_an_admin(monkeypatch, super_admin_mode):
+    monkeypatch.setattr("api.dependencies.auth.SUPER_ADMIN_MODE", super_admin_mode)
+    with pytest.raises(HTTPException) as exc:
+        await require_partition_member_manager(
+            partition="all",
+            user={"id": 1, "is_admin": True},
+            user_partitions=[],
+            auth_service=AuthService,
+            partition_service=FakePartitionService(existing={"all"}),
+        )
+    assert exc.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_member_manager_allows_the_owner():
+    user = {"id": 7, "is_admin": False}
+    assert (
+        await require_partition_member_manager(
+            partition="legal",
+            user=user,
+            user_partitions=[{"partition": "legal", "role": "owner"}],
+            auth_service=AuthService,
+            partition_service=FakePartitionService(existing={"legal"}),
+        )
+        is user
+    )
+
+
+@pytest.mark.parametrize(
+    ("user_partitions", "existing", "status_code"),
+    [
+        ([{"partition": "legal", "role": "editor"}], {"legal"}, 403),
+        ([], {"legal"}, 403),
+        ([], set(), 404),
+    ],
+)
+@pytest.mark.asyncio
+async def test_member_manager_refuses_anyone_else_like_the_owner_check(user_partitions, existing, status_code):
+    with pytest.raises(HTTPException) as exc:
+        await require_partition_member_manager(
+            partition="legal",
+            user={"id": 7, "is_admin": False},
+            user_partitions=user_partitions,
+            auth_service=AuthService,
+            partition_service=FakePartitionService(existing=existing),
+        )
+    assert exc.value.status_code == status_code
+
+
+@pytest.mark.asyncio
+async def test_an_admin_who_manages_members_still_cannot_read_the_partition(monkeypatch):
+    """Managing members opens nothing else: reading still takes a membership."""
+    monkeypatch.setattr("api.dependencies.auth.SUPER_ADMIN_MODE", False)
+    with pytest.raises(HTTPException) as exc:
+        await ensure_partition_role(
+            "legal",
+            {"id": 1, "is_admin": True},
+            [],
+            "viewer",
+            auth_service=AuthService,
+            partition_service=FakePartitionService(existing={"legal"}),
         )
     assert exc.value.status_code == 403

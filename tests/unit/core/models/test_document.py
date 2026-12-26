@@ -149,6 +149,8 @@ class TestMimetypePicksTheType:
             ),
             ("workbook", "application/vnd.ms-excel.sheet.macroEnabled.12", DocumentType.SPREADSHEET),
             ("workbook.xlsm", None, DocumentType.SPREADSHEET),
+            ("workbook.XLS", None, DocumentType.SPREADSHEET),
+            ("workbook", "application/vnd.ms-excel", DocumentType.SPREADSHEET),
             ("minutes.cozy-note", "application/x-unknown", DocumentType.TEXT),
             ("report", None, DocumentType.TEXT),
         ],

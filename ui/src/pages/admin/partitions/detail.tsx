@@ -99,6 +99,7 @@ import { MemberPicker } from "./member-picker";
 import { candidateLabel, candidateSecondaryLabel } from "./member-candidate";
 import { addPartitionMembers } from "./member-batch";
 import type { MemberAddFailure } from "./member-batch";
+import { WorkspacesTab } from "./workspaces-tab";
 import {
   PartitionMemberEmail,
   PartitionMemberIdentity,
@@ -812,9 +813,9 @@ function UsersTab({ partitionName }: { partitionName: string }) {
   });
   const usersAccessDenied = usersQuery.error instanceof ApiError && usersQuery.error.status === 403;
 
-  // Only a partition owner (or a platform admin) can manage members; the caller's
-  // role comes from the membership-scoped partition list. Mirrors the server's
-  // require_partition_owner check — non-owners get a read-only view.
+  // Only a partition owner or an admin (member or not) can manage members; the
+  // caller's role comes from the membership-scoped partition list. Mirrors the
+  // server's require_partition_member_manager check — others get a read-only view.
   const partitionsQuery = useQuery({ queryKey: ["partitions"], queryFn: listPartitions });
   const callerRole = partitionsQuery.data?.partitions.find((p) => p.partition === partitionName)?.role;
   const canManage = canManageMembers(callerRole);
@@ -866,12 +867,9 @@ function UsersTab({ partitionName }: { partitionName: string }) {
       toast.error(`Failed to add users: ${error.message}`);
     },
     onSuccess: ({ addedCandidates, failures }) => {
-      queryClient.invalidateQueries({
-        queryKey: ["partition", partitionName, "users"],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["partition", partitionName, "member-candidates"],
-      });
+      // The whole partition, not only its members: an admin who added themselves can now read it.
+      queryClient.invalidateQueries({ queryKey: ["partition", partitionName] });
+      queryClient.invalidateQueries({ queryKey: ["partitions"] });
 
       if (failures.length > 0) {
         setSelectedCandidates(failures.map((failure) => failure.candidate));
@@ -1182,6 +1180,7 @@ export default function PartitionDetailPage() {
     enabled: !!name,
   });
   const partitionAccessDenied = partitionQuery.error instanceof ApiError && partitionQuery.error.status === 403;
+  const { isAdmin } = usePermissions();
 
   if (!name) {
     return (
@@ -1219,6 +1218,31 @@ export default function PartitionDetailPage() {
             Back to Partitions
           </Link>
         </Button>
+      </div>
+    );
+  }
+
+  // An admin who isn't a member can't read the partition but manages its members.
+  if (partitionQuery.isLoadingError && partitionAccessDenied && isAdmin) {
+    return (
+      <div>
+        <PageHeader
+          title={name}
+          description="Members only"
+          actions={
+            <Button variant="outline" asChild>
+              <Link to="/partitions">
+                <ArrowLeft className="h-4 w-4" />
+                Back
+              </Link>
+            </Button>
+          }
+        />
+        <p className="mb-6 rounded-md border bg-muted/50 p-3 text-sm" role="status">
+          You aren't a member of this partition. As an admin you can manage its members; its documents and
+          settings stay hidden unless you add yourself.
+        </p>
+        <UsersTab partitionName={name} />
       </div>
     );
   }
@@ -1283,6 +1307,9 @@ export default function PartitionDetailPage() {
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="pipeline">Pipeline Config</TabsTrigger>
           <TabsTrigger value="users">Users</TabsTrigger>
+          <TabsTrigger value="workspaces">
+            Workspaces <NewBadge feature="partitions.workspaces" />
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="general" className="mt-6">
@@ -1295,6 +1322,10 @@ export default function PartitionDetailPage() {
 
         <TabsContent value="users" className="mt-6">
           <UsersTab partitionName={partition.name} />
+        </TabsContent>
+
+        <TabsContent value="workspaces" className="mt-6">
+          <WorkspacesTab key={partition.name} partition={partition.name} />
         </TabsContent>
       </Tabs>
     </div>
