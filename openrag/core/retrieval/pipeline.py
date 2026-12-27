@@ -28,6 +28,7 @@ from core.models.query import Query, SearchQueries
 from core.models.retrieval_result import ScoredChunk
 from core.models.retrieval_trace import TraceCandidate, TraceRemovalReason
 from core.rerankers.reranker import Reranker
+from core.retrieval.article_reference import add_missing, put_first
 from core.retrieval.retriever import Retriever, has_csv_row_siblings, order_csv_continuations
 from core.retrieval.rrf import rrf_reranking
 from core.retrieval.trace import RetrievalTraceBuilder, merge_child_traces
@@ -188,6 +189,13 @@ class RetrieverPipeline:
                 "retrieval_attempts",
                 lambda: merge_child_traces(trace, attempt_traces),
             )
+
+        # Before the reranker, so that a quoted article the search missed gets a
+        # score like the others; after it, they go first whatever that score.
+        articles = await self.retriever.find_quoted_articles(
+            partition=partition, query=query.query, filter=applied_filter, filter_params=filter_params
+        )
+        chunks = add_missing(chunks, articles)
 
         if not chunks:
             _safe_trace(
@@ -372,6 +380,8 @@ class RetrieverPipeline:
                         )
 
                     _safe_trace(trace, "post_expansion", record_post_expansion)
+
+        chunks = put_first(chunks, articles)
 
         # `reranker_top_k` is NOT applied here as a final cutoff — only
         # `top_k` (an explicit caller-supplied value, e.g. map-reduce's

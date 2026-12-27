@@ -160,6 +160,24 @@ class CatalogSearcher(RetrievalSearcher):
             trace=trace,
         )
 
+    async def get_article_chunks(
+        self,
+        partition: list[str],
+        article_numbers: list[str],
+        limit: int,
+        filter: str | None = None,
+        filter_params: dict | None = None,
+    ) -> list[Chunk]:
+        return await self._filter(
+            await self._searcher.get_article_chunks(
+                partition=partition,
+                article_numbers=article_numbers,
+                limit=limit,
+                filter=filter,
+                filter_params=filter_params,
+            )
+        )
+
     async def get_surrounding_chunks(
         self,
         chunks: list[Chunk],

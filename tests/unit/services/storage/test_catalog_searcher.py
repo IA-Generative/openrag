@@ -27,6 +27,16 @@ from services.storage.vector_store_searcher import VectorStoreSearcher
             },
         ),
         (
+            "get_article_chunks",
+            {
+                "partition": ["a", "b"],
+                "article_numbers": ["L421-1"],
+                "limit": 4,
+                "filter": "page > 2",
+                "filter_params": {"file_id": ["f"]},
+            },
+        ),
+        (
             "get_related_chunks",
             {"partition": "a", "relationship_id": "r", "limit": 4, "allowed_file_ids": ["f"], "filter": None},
         ),

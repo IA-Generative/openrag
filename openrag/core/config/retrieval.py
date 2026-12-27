@@ -73,6 +73,9 @@ class RetrieverConfig(ConfigMixin):
     # document hierarchies.
     max_ancestor_depth_cap: int = 1000
     allow_filterless_fallback: bool = True
+    # Put first the articles a question quotes by number ("L. 421-1"), found
+    # through the files' ``article_num`` metadata. No effect on files without it.
+    article_lookup: bool = True
     # Upper bound on how many partition-group retrievals run concurrently within
     # a single request. A multi-partition search (notably a SUPER_ADMIN_MODE
     # ``openrag-all`` that expands to every partition) fans out one embed+search

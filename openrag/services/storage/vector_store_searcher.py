@@ -15,6 +15,7 @@ from typing import Any
 from core.embeddings import Embedder
 from core.models.chunk import Chunk, _coerce_chunk_type, chunk_generation
 from core.ports.document_repo import DocumentRepository
+from core.retrieval.article_reference import ARTICLE_METADATA_KEY
 from core.retrieval.searcher import RetrievalSearcher, file_id_restriction
 from core.retrieval.trace import RetrievalTraceBuilder
 from core.utils.consts import RETRIEVAL_SCORE_KEYS, is_internal_metadata_key
@@ -134,6 +135,26 @@ class VectorStoreSearcher(RetrievalSearcher):
             seen = {c.id for c in chunks}
             chunks.extend(c for c in surrounding if c.id not in seen)
         return chunks
+
+    async def get_article_chunks(
+        self,
+        partition: list[str],
+        article_numbers: list[str],
+        limit: int,
+        filter: str | None = None,
+        filter_params: dict | None = None,
+    ) -> list[Chunk]:
+        if limit <= 0 or not article_numbers:
+            return []
+        # Same scope as ``search``, plus the numbers.
+        filters: dict[str, Any] = {"partition": partition}
+        if filter:
+            filters["expr"] = filter
+        if filter_params:
+            filters.update(filter_params)
+        filters[ARTICLE_METADATA_KEY] = article_numbers
+        rows = await self._store.query_chunks_by_filter(self._collection, filters, limit=limit)
+        return [_dict_to_chunk(row) for row in rows]
 
     async def get_surrounding_chunks(
         self,

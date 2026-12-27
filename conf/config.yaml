@@ -425,7 +425,8 @@ chunker:
 # --- Retriever ---
 # Env: RETRIEVER_TOP_K, SIMILARITY_THRESHOLD,
 #      WITH_SURROUNDING_CHUNKS, INCLUDE_RELATED, INCLUDE_ANCESTORS,
-#      RELATED_LIMIT, MAX_DEPTH, RETRIEVER_ALLOW_FILTERLESS_FALLBACK
+#      RELATED_LIMIT, MAX_DEPTH, RETRIEVER_ALLOW_FILTERLESS_FALLBACK,
+#      RETRIEVER_ARTICLE_LOOKUP
 retriever:
   top_k: 50
   similarity_threshold: 0.2
@@ -437,6 +438,9 @@ retriever:
   # When a temporally-filtered retrieval returns no documents, re-query
   # without the filter. Set to false for strict temporal retrieval.
   allow_filterless_fallback: true
+  # Put first the articles a question quotes by number ("L. 421-1"), found
+  # through the files' `article_num` metadata.
+  article_lookup: true
 
 # --- RAG ---
 # Env: RAG_MODE, INLINE_SOURCES_IN_CONTENT, INLINE_SOURCES_TOP_K,

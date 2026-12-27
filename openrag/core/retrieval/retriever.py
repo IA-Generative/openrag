@@ -12,11 +12,20 @@ import logging
 from typing import TYPE_CHECKING
 
 from core.models.chunk import Chunk
+from core.retrieval.article_reference import (
+    article_number_variants,
+    extract_article_numbers,
+    order_article_chunks,
+)
 from core.retrieval.searcher import RetrievalSearcher, file_id_restriction
 
 logger = logging.getLogger(__name__)
 
 MAX_EXPANSION_CONCURRENCY = 16
+
+# Rows read before they are ordered and cut to ``MAX_ARTICLE_CHUNKS``: the store
+# returns them in no useful order, so the first parts could be missing otherwise.
+ARTICLE_FETCH_LIMIT = 200
 
 
 if TYPE_CHECKING:
@@ -25,6 +34,8 @@ if TYPE_CHECKING:
 
 class Retriever:
     """One similarity search per query, then the related and ancestor chunks when asked."""
+
+    article_lookup: bool = False
 
     def __init__(
         self,
@@ -36,8 +47,10 @@ class Retriever:
         include_ancestors: bool = False,
         related_limit: int = 10,
         max_ancestor_depth: int | None = None,
+        article_lookup: bool = False,
     ) -> None:
         self.searcher = searcher
+        self.article_lookup = article_lookup
         self.top_k = top_k
         self.similarity_threshold = similarity_threshold
         self.with_surrounding_chunks = with_surrounding_chunks
@@ -70,6 +83,18 @@ class Retriever:
             **kwargs,
         )
 
+    async def find_quoted_articles(
+        self,
+        partition: list[str],
+        query: str,
+        filter: str | None = None,
+        filter_params: dict | None = None,
+    ) -> list[Chunk]:
+        """The chunks of the articles *query* quotes by number, when this retriever looks them up."""
+        if not self.article_lookup:
+            return []
+        return await find_quoted_articles(self.searcher, partition, query, filter=filter, filter_params=filter_params)
+
     async def expand_search_results(
         self, results: list[Chunk], filter_params: dict | None = None, filter: str | None = None
     ) -> list[Chunk]:
@@ -91,6 +116,35 @@ class Retriever:
             filter_params=filter_params,
             filter=filter,
         )
+
+
+async def find_quoted_articles(
+    searcher: RetrievalSearcher,
+    partition: list[str],
+    query: str,
+    filter: str | None = None,
+    filter_params: dict | None = None,
+) -> list[Chunk]:
+    """The chunks of the articles *query* quotes by number, in the order it quotes them.
+
+    A failed lookup is logged and returns nothing: the similarity search
+    already has an answer to give.
+    """
+    numbers = extract_article_numbers(query)
+    if not numbers:
+        return []
+    try:
+        chunks = await searcher.get_article_chunks(
+            partition=partition,
+            article_numbers=[variant for number in numbers for variant in article_number_variants(number)],
+            limit=ARTICLE_FETCH_LIMIT,
+            filter=filter,
+            filter_params=filter_params,
+        )
+    except Exception:
+        logger.warning("get_article_chunks failed (partition=%s, articles=%s)", partition, numbers, exc_info=True)
+        return []
+    return order_article_chunks(numbers, chunks)
 
 
 async def _expand_with_related_chunks(

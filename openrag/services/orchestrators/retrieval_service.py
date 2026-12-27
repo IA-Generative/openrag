@@ -19,9 +19,10 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from core.models.retrieval_trace import TraceRemovalReason
+from core.retrieval.article_reference import add_missing, put_first
 from core.retrieval.pipeline import _rerank_chunks, _safe_trace, _with_removal_reasons
 from core.retrieval.plan import ResolvedRetrievalPlan
-from core.retrieval.retriever import _expand_with_related_chunks
+from core.retrieval.retriever import _expand_with_related_chunks, find_quoted_articles
 from core.retrieval.rrf import rrf_reranking
 from core.retrieval.searcher import file_id_restriction
 from core.retrieval.trace import (
@@ -368,6 +369,10 @@ class RetrievalService:
         at most that many reranked chunks. Related and ancestor chunks are still
         appended after the cut, unscored, so they can take the result past
         ``top_k``.
+
+        The articles ``text`` quotes by number come first (see
+        ``core.retrieval.article_reference``) and take the place of the last
+        results.
         """
         await self.refresh_partition_configs()
         parts = [partitions] if isinstance(partitions, str) else list(partitions)
@@ -466,8 +471,18 @@ class RetrievalService:
             chunks = hits
             if reranker is None:
                 chunks = await self._with_surrounding_chunks(searcher, hits, parts, filter_params)
+        articles = (
+            await find_quoted_articles(searcher, parts, text, filter=filter, filter_params=filter_params)
+            if getattr(self._config.retriever, "article_lookup", False)
+            else []
+        )[:top_k]
         if reranker is not None:
+            chunks = add_missing(chunks, articles)
             chunks = await self._rerank_search_hits(reranker, text, chunks, top_k, trace)
+        if articles:
+            # They take the place of the last results, never add to them.
+            size = max(len(chunks), top_k)
+            chunks = put_first(chunks, articles)[:size]
         if include_related or include_ancestors:
             chunks = await _expand_with_related_chunks(
                 searcher=searcher,

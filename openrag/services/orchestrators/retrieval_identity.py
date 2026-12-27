@@ -185,6 +185,7 @@ class RetrievalIdentity:
                         "rrf_k": getattr(retrieval, "rrf_k", 60),
                         "with_surrounding_chunks": self._legacy_retriever_value("with_surrounding_chunks", False),
                         "allow_filterless_fallback": self._legacy_retriever_value("allow_filterless_fallback", True),
+                        "article_lookup": self._legacy_retriever_value("article_lookup", False),
                     },
                     "reranker": {
                         **reranker_endpoint,

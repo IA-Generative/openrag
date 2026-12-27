@@ -238,6 +238,7 @@ class RetrievalPipelineFactory:
             include_ancestors=settings.include_ancestors,
             related_limit=self._legacy_retriever_value("related_limit", 10),
             max_ancestor_depth=self._legacy_retriever_value("max_ancestor_depth", None),
+            article_lookup=self._legacy_retriever_value("article_lookup", False),
         )
         pipeline = RetrieverPipeline(
             retriever=retriever,

@@ -34,6 +34,9 @@ class FakeSearcher(RetrievalSearcher):
     async def get_surrounding_chunks(self, **kwargs):
         return []
 
+    async def get_article_chunks(self, **kwargs):
+        return []
+
     async def get_csv_row_chunks(self, **kwargs):
         self.csv_row_calls.append(kwargs)
         return list(self.csv_row_result)

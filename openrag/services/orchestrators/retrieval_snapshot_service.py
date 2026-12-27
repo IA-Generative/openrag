@@ -95,6 +95,7 @@ class RetrievalSnapshotService:
             "rrf_k",
             "with_surrounding_chunks",
             "allow_filterless_fallback",
+            "article_lookup",
         )
         configuration = {
             "openrag": {"version": self._version, "commit": self._commit},

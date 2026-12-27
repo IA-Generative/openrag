@@ -75,6 +75,7 @@ class _Retrieval:
                         "rrf_k": 42,
                         "with_surrounding_chunks": True,
                         "allow_filterless_fallback": True,
+                        "article_lookup": True,
                         # Not allowlisted: the snapshot must drop it.
                         "query_expansion_llm": {"name": "query-llm", "api_key": "query-must-not-leak"},
                     },
@@ -123,6 +124,7 @@ async def test_snapshot_is_allowlisted_and_fingerprinted():
         "rrf_k": 42,
         "with_surrounding_chunks": True,
         "allow_filterless_fallback": True,
+        "article_lookup": True,
     }
     assert snapshot["retrieval_configuration_fingerprint"] == canonical_fingerprint(
         await retrieval.resolved_public_retrieval_configuration(["legal-rag-bench"])

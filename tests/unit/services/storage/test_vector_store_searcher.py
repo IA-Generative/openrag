@@ -596,3 +596,39 @@ async def test_the_searcher_reads_its_own_embedders_field():
     await searcher.search("q", partition=["p1"], top_k=5)
 
     assert store.search.await_args.kwargs["vector_field"] == "vector_bge_m3"
+
+
+# ---------------------------------------------------------------------------
+# get_article_chunks
+# ---------------------------------------------------------------------------
+
+
+async def test_article_chunks_are_read_by_metadata_within_the_search_scope():
+    from services.storage.milvus_store import MilvusVectorStore
+
+    searcher, store, embedder, _ = _make_searcher(filter_results=[_make_row("1", article_num="R*133-1")])
+
+    (chunk,) = await searcher.get_article_chunks(
+        partition=["p1"],
+        article_numbers=["R133-1", "R*133-1"],
+        limit=9,
+        filter="lang == 'fr' or lang == 'en'",
+        filter_params={"file_id": ["f1"]},
+    )
+
+    assert chunk.metadata["article_num"] == "R*133-1"
+    embedder.embed.assert_not_awaited()
+    (_collection, filters), kwargs = store.query_chunks_by_filter.await_args
+    assert kwargs == {"limit": 9}
+    # The expression Milvus receives: every clause is and-ed, the partition one included.
+    expr = MilvusVectorStore._build_filter_expr(MagicMock(wraps=MilvusVectorStore, spec=MilvusVectorStore), filters)
+    assert expr == (
+        '(partition in ["p1"]) and (file_id in ["f1"]) and (article_num in ["R133-1", "R*133-1"])'
+        " and (lang == 'fr' or lang == 'en')"
+    )
+
+
+async def test_no_article_number_reads_nothing():
+    searcher, store, _, _ = _make_searcher()
+    assert await searcher.get_article_chunks(partition=["p1"], article_numbers=[], limit=9) == []
+    store.query_chunks_by_filter.assert_not_awaited()

@@ -62,6 +62,23 @@ class RetrievalSearcher(ABC):
         ...
 
     @abstractmethod
+    async def get_article_chunks(
+        self,
+        partition: list[str],
+        article_numbers: list[str],
+        limit: int,
+        filter: str | None = None,
+        filter_params: dict | None = None,
+    ) -> list[Chunk]:
+        """The chunks of the files whose ``article_num`` metadata is one of *article_numbers*.
+
+        ``partition``, ``filter`` and ``filter_params`` scope it exactly as
+        they scope :meth:`search`: a number quoted in a question must not
+        surface a file that search could not return.
+        """
+        ...
+
+    @abstractmethod
     async def get_surrounding_chunks(
         self,
         chunks: list[Chunk],
