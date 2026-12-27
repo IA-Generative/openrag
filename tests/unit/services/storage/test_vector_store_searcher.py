@@ -613,7 +613,8 @@ async def test_article_chunks_are_read_by_metadata_within_the_search_scope():
         article_numbers=["R133-1", "R*133-1"],
         limit=9,
         filter="lang == 'fr' or lang == 'en'",
-        filter_params={"file_id": ["f1"]},
+        # A partition smuggled in the parameters must not widen the scope.
+        filter_params={"file_id": ["f1"], "partition": ["other"]},
     )
 
     assert chunk.metadata["article_num"] == "R*133-1"

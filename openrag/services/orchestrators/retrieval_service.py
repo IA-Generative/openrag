@@ -472,10 +472,10 @@ class RetrievalService:
             if reranker is None:
                 chunks = await self._with_surrounding_chunks(searcher, hits, parts, filter_params)
         articles = (
-            await find_quoted_articles(searcher, parts, text, filter=filter, filter_params=filter_params)
+            await find_quoted_articles(searcher, parts, text, filter=filter, filter_params=filter_params, limit=top_k)
             if getattr(self._config.retriever, "article_lookup", False)
             else []
-        )[:top_k]
+        )
         if reranker is not None:
             chunks = add_missing(chunks, articles)
             chunks = await self._rerank_search_hits(reranker, text, chunks, top_k, trace)

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from core.models.chunk import Chunk
 from core.retrieval.article_reference import (
+    MAX_ARTICLE_CHUNKS,
     article_number_variants,
     extract_article_numbers,
     order_article_chunks,
@@ -23,8 +24,8 @@ logger = logging.getLogger(__name__)
 
 MAX_EXPANSION_CONCURRENCY = 16
 
-# Rows read before they are ordered and cut to ``MAX_ARTICLE_CHUNKS``: the store
-# returns them in no useful order, so the first parts could be missing otherwise.
+# Rows read per article number before they are ordered and cut to
+# ``MAX_ARTICLE_CHUNKS``: the store returns them in no useful order, so the first parts could be missing otherwise.
 ARTICLE_FETCH_LIMIT = 200
 
 
@@ -89,11 +90,14 @@ class Retriever:
         query: str,
         filter: str | None = None,
         filter_params: dict | None = None,
+        limit: int | None = None,
     ) -> list[Chunk]:
         """The chunks of the articles *query* quotes by number, when this retriever looks them up."""
         if not self.article_lookup:
             return []
-        return await find_quoted_articles(self.searcher, partition, query, filter=filter, filter_params=filter_params)
+        return await find_quoted_articles(
+            self.searcher, partition, query, filter=filter, filter_params=filter_params, limit=limit
+        )
 
     async def expand_search_results(
         self, results: list[Chunk], filter_params: dict | None = None, filter: str | None = None
@@ -124,8 +128,9 @@ async def find_quoted_articles(
     query: str,
     filter: str | None = None,
     filter_params: dict | None = None,
+    limit: int | None = None,
 ) -> list[Chunk]:
-    """The chunks of the articles *query* quotes by number, in the order it quotes them.
+    """The chunks of the articles *query* quotes by number, in the order it quotes them, at most *limit*.
 
     A failed lookup is logged and returns nothing: the similarity search
     already has an answer to give.
@@ -133,18 +138,24 @@ async def find_quoted_articles(
     numbers = extract_article_numbers(query)
     if not numbers:
         return []
-    try:
-        chunks = await searcher.get_article_chunks(
-            partition=partition,
-            article_numbers=[variant for number in numbers for variant in article_number_variants(number)],
-            limit=ARTICLE_FETCH_LIMIT,
-            filter=filter,
-            filter_params=filter_params,
-        )
-    except Exception:
-        logger.warning("get_article_chunks failed (partition=%s, articles=%s)", partition, numbers, exc_info=True)
-        return []
-    return order_article_chunks(numbers, chunks)
+
+    async def _lookup(number: str) -> list[Chunk]:
+        try:
+            return await searcher.get_article_chunks(
+                partition=partition,
+                article_numbers=article_number_variants(number),
+                limit=ARTICLE_FETCH_LIMIT,
+                filter=filter,
+                filter_params=filter_params,
+            )
+        except Exception:
+            logger.warning("get_article_chunks failed (partition=%s, article=%s)", partition, number, exc_info=True)
+            return []
+
+    # One read per number: a single limited one could be filled by the longest article.
+    found = {chunk.id: chunk for group in await asyncio.gather(*map(_lookup, numbers)) for chunk in group}
+    kept = MAX_ARTICLE_CHUNKS if limit is None else limit
+    return order_article_chunks(numbers, list(found.values()), limit=kept)
 
 
 async def _expand_with_related_chunks(

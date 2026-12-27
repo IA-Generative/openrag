@@ -28,7 +28,13 @@ from core.models.query import Query, SearchQueries
 from core.models.retrieval_result import ScoredChunk
 from core.models.retrieval_trace import TraceCandidate, TraceRemovalReason
 from core.rerankers.reranker import Reranker
-from core.retrieval.article_reference import add_missing, put_first
+from core.retrieval.article_reference import (
+    MAX_ARTICLE_CHUNKS,
+    add_missing,
+    extract_article_numbers,
+    order_article_chunks,
+    put_first,
+)
 from core.retrieval.retriever import Retriever, has_csv_row_siblings, order_csv_continuations
 from core.retrieval.rrf import rrf_reranking
 from core.retrieval.trace import RetrievalTraceBuilder, merge_child_traces
@@ -193,7 +199,7 @@ class RetrieverPipeline:
         # Before the reranker, so that a quoted article the search missed gets a
         # score like the others; after it, they go first whatever that score.
         articles = await self.retriever.find_quoted_articles(
-            partition=partition, query=query.query, filter=applied_filter, filter_params=filter_params
+            partition=partition, query=query.query, filter=applied_filter, filter_params=filter_params, limit=top_k
         )
         chunks = add_missing(chunks, articles)
 
@@ -497,6 +503,13 @@ class RetrieverPipeline:
             trace_stage="multi_query_fused",
             **fusion_kwargs,
         )
+        if self.retriever.article_lookup and len(ranked_lists) > 1:
+            # A chunk several sub-queries found outranks an article only one of
+            # them quoted: put the quoted ones back first.
+            numbers = [n for q in search_queries.query_list for n in extract_article_numbers(q.query)]
+            found = {_chunk_key(c): c for ranked in ranked_lists for c in ranked}
+            limit = MAX_ARTICLE_CHUNKS if top_k is None else top_k
+            fused = put_first(fused, order_article_chunks(numbers, list(found.values()), limit=limit))[:top_k]
         fused = order_csv_continuations(fused)
         _safe_trace(
             trace,

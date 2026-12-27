@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from core.models.chunk import Chunk
-from core.models.query import Query, TemporalPredicate
+from core.models.query import Query, SearchQueries, TemporalPredicate
 from core.models.retrieval_result import ScoredChunk
 from core.retrieval.article_reference import (
     MAX_ARTICLE_CHUNKS,
@@ -29,7 +29,17 @@ from core.retrieval.retriever import Retriever
         ("(D. 231-3).", ["D231-3"]),
         ("A. 123-4", ["A123-4"]),
         ("article R. 421-21 A du CESEDA", ["R421-21 A", "R421-21"]),
-        ("l'article L. 421-1 a changé", ["L421-1"]),
+        ("l'article L. 421-1 a changé", ["L421-1", "L421-1 A"]),
+        ("l'article R. 421-21A", ["R421-21 A", "R421-21"]),
+        ("article r421-21a ?", ["R421-21 A", "R421-21"]),
+        ("R. 421-21\u202fA", ["R421-21 A", "R421-21"]),
+        ("L'article R. 421-21 A-t-il changé ?", ["R421-21"]),
+        ("l'article L. 421 - 1 ?", ["L421-1"]),
+        ("L421\u20141", ["L421-1"]),
+        ("art.L. 421-1", ["L421-1"]),
+        ("l'article a. 123-4", ["A123-4"]),
+        # Lettered articles count once each towards the limit.
+        ("R. 1-1 A, R. 2-1 A, R. 3-1 A et R. 4-1 A", [f"R{n}-1{s}" for n in range(1, 5) for s in (" A", "")]),
         # Not article numbers.
         ("il y a 10-12 ans", []),
         ("Quel est le délai de 90 jours ?", []),
@@ -44,7 +54,7 @@ def test_extract_article_numbers(text, expected):
 
 def test_a_number_without_its_star_also_designates_the_starred_article():
     assert article_number_variants("R133-1") == ["R133-1", "R*133-1"]
-    assert article_number_variants("R*133-1") == ["R*133-1"]
+    assert article_number_variants("R*133-1") == ["R*133-1", "R133-1"]
 
 
 def _article(cid: str, number: str, part: int = 1, partition: str = "p") -> Chunk:
@@ -59,8 +69,23 @@ def test_articles_follow_the_question_and_their_parts_the_reading_order():
 def test_a_long_first_article_leaves_room_for_the_second():
     long_article = [_article(f"a{n}", "L1-1", n) for n in range(1, 30)]
     kept = order_article_chunks(["L1-1", "L2-1"], [*long_article, _article("b", "L2-1")])
-    assert [c.id for c in kept] == ["a1", "a2", "a3", "a4", "b"]
+    assert [c.id for c in kept] == ["a1", "a2", "a3", "a4", "a5", "a6", "a7", "b"]
+    assert [c.id for c in order_article_chunks(["L1-1", "L2-1"], [*long_article, _article("b", "L2-1")], limit=2)] == [
+        "a1",
+        "b",
+    ]
     assert len(order_article_chunks(["L1-1"], long_article)) == MAX_ARTICLE_CHUNKS
+
+
+def test_the_same_number_in_two_codes_keeps_both():
+    code_a = [_article(f"a{n}", "L1-1", n, partition="a") for n in range(1, 12)]
+    kept = order_article_chunks(["L1-1"], [*code_a, _article("b", "L1-1", partition="b")])
+    assert [c.id for c in kept][-1] == "b" and len(kept) == MAX_ARTICLE_CHUNKS
+
+
+def test_quoting_an_article_twice_keeps_its_first_place():
+    chunks = [_article("b", "L421-2"), _article("a", "R*133-1")]
+    assert [c.id for c in order_article_chunks(["R133-1", "L421-2", "R*133-1"], chunks)] == ["a", "b"]
 
 
 def test_put_first_keeps_the_scored_twin():
@@ -86,7 +111,7 @@ class FakeSearcher:
         self.article_calls.append(kwargs)
         if self.article_error is not None:
             raise self.article_error
-        return list(self.article_result)
+        return [c for c in self.article_result if c.metadata["article_num"] in kwargs["article_numbers"]]
 
 
 class DroppingReranker:
@@ -145,3 +170,24 @@ async def test_a_number_no_file_carries_or_a_failed_lookup_changes_nothing(searc
     assert [c.id for c in await pipeline.retrieve_docs(["p"], Query(query="L. 421-1"))] == ["n1", "n2", "n3"]
     searcher.article_error = RuntimeError("milvus")
     assert [c.id for c in await pipeline.retrieve_docs(["p"], Query(query="L. 421-1"))] == ["n1", "n2", "n3"]
+
+
+async def test_quoted_articles_stay_first_once_the_sub_queries_are_fused(searcher):
+    # Both sub-queries find the same neighbours, which RRF then ranks above either article.
+    searcher.article_result = [_article("one", "L423-1"), _article("two", "L423-3")]
+    queries = SearchQueries(query_list=[Query(query="Article L. 423-1"), Query(query="Article L. 423-3")])
+    out = await _pipeline(searcher).get_relevant_docs(partition=["p"], search_queries=queries, top_k=3)
+    assert [c.id for c in out] == ["one", "two", "n1"]
+
+
+async def test_one_failed_lookup_does_not_lose_the_other_article(searcher):
+    lookup = searcher.get_article_chunks
+
+    async def failing_once(**kwargs):
+        if "L1-1" in kwargs["article_numbers"]:
+            raise RuntimeError("milvus")
+        return await lookup(**kwargs)
+
+    searcher.get_article_chunks = failing_once
+    out = await _pipeline(searcher).retrieve_docs(partition=["p"], query=Query(query="L. 1-1 et L. 421-1"))
+    assert out[0].id == "hit"

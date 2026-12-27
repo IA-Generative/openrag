@@ -146,13 +146,11 @@ class VectorStoreSearcher(RetrievalSearcher):
     ) -> list[Chunk]:
         if limit <= 0 or not article_numbers:
             return []
-        # Same scope as ``search``, plus the numbers.
-        filters: dict[str, Any] = {"partition": partition}
+        # Set last, so that no filter parameter can widen the scope.
+        filters: dict[str, Any] = {**(filter_params or {}), ARTICLE_METADATA_KEY: article_numbers}
+        filters["partition"] = partition
         if filter:
             filters["expr"] = filter
-        if filter_params:
-            filters.update(filter_params)
-        filters[ARTICLE_METADATA_KEY] = article_numbers
         rows = await self._store.query_chunks_by_filter(self._collection, filters, limit=limit)
         return [_dict_to_chunk(row) for row in rows]
 
