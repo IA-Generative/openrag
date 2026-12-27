@@ -28,6 +28,8 @@ from core.retrieval.retriever import Retriever
         ("les articles L. 434-1, L. 434-2 et L. 434-1", ["L434-1", "L434-2"]),
         ("(D. 231-3).", ["D231-3"]),
         ("A. 123-4", ["A123-4"]),
+        ("article R. 421-21 A du CESEDA", ["R421-21 A", "R421-21"]),
+        ("l'article L. 421-1 a changé", ["L421-1"]),
         # Not article numbers.
         ("il y a 10-12 ans", []),
         ("Quel est le délai de 90 jours ?", []),

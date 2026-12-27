@@ -32,7 +32,8 @@ _ARTICLE = re.compile(
         (?P<prefix>LO|[LRDA])
         \s?\.?\s?(?P<star>\*)?\s?\.?\s?
         (?P<number>\d{1,5}(?:-\d{1,4})*)
-        (?![\w]|-\d)""",
+        (?![\w]|-\d)
+        (?:\ (?P<suffix>[A-Z])(?![\w'’]))?""",
     re.IGNORECASE | re.VERBOSE,
 )
 _HYPHENS = re.compile("[\u2010\u2011\u2012\u2013\u2212]")
@@ -41,12 +42,18 @@ _HYPHENS = re.compile("[\u2010\u2011\u2012\u2013\u2212]")
 def extract_article_numbers(text: str) -> list[str]:
     """The article numbers quoted in *text*, compact (``L421-1``), in order, each once."""
     numbers: dict[str, None] = {}
-    for match in _ARTICLE.finditer(_HYPHENS.sub("-", text or "")):
+    for match in _ARTICLE.finditer(_HYPHENS.sub("-", (text or "").replace("\u00a0", " "))):
         prefix = match["prefix"]
         if prefix == "a":
             # "il y a 10 ans": only the capital letter designates an article.
             continue
-        numbers[f"{prefix.upper()}{match['star'] or ''}{match['number']}"] = None
+        number = f"{prefix.upper()}{match['star'] or ''}{match['number']}"
+        suffix = match["suffix"]
+        if suffix and suffix.isupper():
+            # "R. 421-21 A" is an article of its own, but "L. 421-1 A quelles
+            # conditions…" starts a sentence: look both up, the longer one first.
+            numbers[f"{number} {suffix}"] = None
+        numbers[number] = None
     return list(numbers)[:MAX_ARTICLES]
 
 
